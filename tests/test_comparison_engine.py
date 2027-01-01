@@ -2,6 +2,7 @@ import unittest
 
 import numpy as np
 import pandas as pd
+from preprocessing_pipelines import create_pipeline, fit_pipeline
 
 from comparison_engine import (
     append_transformation,
@@ -94,6 +95,75 @@ class ComparisonEngineTests(unittest.TestCase):
         self.assertEqual(len(shortened_history), 1)
         pd.testing.assert_frame_equal(original, pd.DataFrame({"amount": [1.0, np.nan, 3.0], "kind": [" a ", "b", "a"]}))
 
+    def test_harmonization_replay_undo_and_reset_preserve_immutable_original(self):
+        original = pd.DataFrame({"brand": ["acme", "other", "acme"]})
+        mapping = {
+            "column": "brand",
+            "original_value": "acme",
+            "canonical_value": "Acme",
+            "mapping_method": "fuzzy",
+            "approval_status": "approved",
+        }
+        changed, history = append_transformation(original, [], "harmonize", ["brand"], {"mappings": [mapping]})
+
+        self.assertEqual(changed["brand"].tolist(), ["Acme", "other", "Acme"])
+        self.assertEqual(history[0]["type"], "harmonize")
+        self.assertEqual(history[0]["parameters"]["mappings"], [mapping])
+        pd.testing.assert_frame_equal(replay_transformations(original, history), changed)
+        restored, empty_history = undo_last_transformation(original, history)
+        pd.testing.assert_frame_equal(restored, original)
+        self.assertEqual(empty_history, [])
+        pd.testing.assert_frame_equal(original, pd.DataFrame({"brand": ["acme", "other", "acme"]}))
+
+    def test_harmonization_refuses_unapproved_rules_and_keeps_unknown_values(self):
+        original = pd.DataFrame({"label": ["Male", "M", "Other"]})
+        pending = {
+            "column": "label",
+            "original_value": "M",
+            "canonical_value": "Male",
+            "mapping_method": "manual",
+            "approval_status": "pending",
+        }
+        with self.assertRaisesRegex(ValueError, "approved"):
+            append_transformation(original, [], "harmonize", ["label"], {"mappings": [pending]})
+
+        approved = {**pending, "approval_status": "approved"}
+        changed, _ = append_transformation(original, [], "harmonize", ["label"], {"mappings": [approved]})
+        self.assertEqual(changed["label"].tolist(), ["Male", "Male", "Other"])
+
+    def test_fitted_pipeline_transform_is_one_replayable_history_step(self):
+        config = create_pipeline("scaler", [{"type": "standardize", "target_columns": ["x"], "parameters": {}}])
+        fitted = fit_pipeline(config, pd.DataFrame({"x": [1.0, 3.0]}))
+        original = pd.DataFrame({"x": [2.0, 4.0]})
+        transformed, history = append_transformation(
+            original, [], "pipeline_transform", ["x"], {"pipeline": fitted}
+        )
+
+        self.assertEqual(history[0]["type"], "pipeline_transform")
+        self.assertEqual(history[0]["execution_report"]["fitted_on_transform_data"], False)
+        self.assertEqual(transformed["x"].tolist(), [0.0, 2.0])
+        pd.testing.assert_frame_equal(replay_transformations(original, history), transformed)
+        restored, _ = undo_last_transformation(original, history)
+        pd.testing.assert_frame_equal(restored, original)
+
+    def test_pipeline_history_rejects_unfitted_or_schema_incompatible_definitions(self):
+        config = create_pipeline("unfitted", [{"type": "standardize", "target_columns": ["x"], "parameters": {}}])
+        original = pd.DataFrame({"x": [1.0, 2.0]})
+        with self.assertRaisesRegex(ValueError, "requires a fitted pipeline"):
+            append_transformation(original, [], "pipeline_transform", ["x"], {"pipeline": config})
+        fitted = fit_pipeline(config, original)
+        with self.assertRaisesRegex(ValueError, "missing required columns"):
+            append_transformation(pd.DataFrame({"y": [1.0, 2.0]}), [], "pipeline_transform", ["x"], {"pipeline": fitted})
+
+    def test_deterministic_text_formatting_is_a_distinct_replayable_operation(self):
+        original = pd.DataFrame({"label": ["  A\u00a0B  ", "C-D"]})
+        formatted, history = append_transformation(
+            original, [], "text_format", ["label"], {"mode": "collapse_whitespace"}
+        )
+        self.assertEqual(formatted["label"].tolist(), ["A B", "C-D"])
+        self.assertEqual(history[0]["type"], "text_format")
+        pd.testing.assert_frame_equal(replay_transformations(original, history), formatted)
+
     def test_scaling_methods_store_parameters_and_handle_constant_and_infinite_values(self):
         original = pd.DataFrame({"x": [1.0, 2.0, 3.0, np.inf], "constant": [5.0, 5.0, 5.0, 5.0]})
         working, history = append_transformation(
@@ -116,6 +186,16 @@ class ComparisonEngineTests(unittest.TestCase):
         self.assertAlmostEqual(float(standard["value"].std(ddof=0)), 1.0)
         self.assertAlmostEqual(float(robust["value"].median()), 0.0)
         self.assertAlmostEqual(float(maxabs["value"].max()), 1.0)
+
+    def test_standardization_and_minmax_normalization_are_distinct_history_operations(self):
+        original = pd.DataFrame({"value": [1.0, 2.0, 3.0]})
+        standardized, standard_history = append_transformation(original, [], "standardize", ["value"], {})
+        normalized, normalize_history = append_transformation(original, [], "normalize", ["value"], {})
+
+        self.assertEqual(standard_history[0]["type"], "standardize")
+        self.assertAlmostEqual(float(standardized["value"].mean()), 0.0)
+        self.assertEqual(normalize_history[0]["type"], "normalize")
+        self.assertEqual(normalized["value"].tolist(), [0.0, 0.5, 1.0])
 
     def test_zscore_outlier_detection_and_explicit_row_removal(self):
         original = pd.DataFrame({"value": [0.0, 1.0, 2.0, 3.0, 100.0, np.inf]})

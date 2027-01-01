@@ -6,10 +6,12 @@ from comparison_engine import correlation_comparison
 from sidebar_utils import show_sidebar_info
 from ui_helpers import dataset_context
 from visualization_utils import correlation_heatmap
+from metric_explanations import render_metric_explanation_panel
 
 show_sidebar_info()
 st.title("Korrelaatioanalyysi")
 st.caption("Vertaa alkuperäisen ja käsitellyn datan yhteyksiä samoilla muuttujajärjestyksillä.")
+render_metric_explanation_panel(["pearson", "spearman", "kendall"], key_prefix="correlations")
 
 original, working, _ = dataset_context()
 if working is None:

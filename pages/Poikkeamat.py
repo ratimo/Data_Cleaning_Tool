@@ -5,10 +5,15 @@ from comparison_engine import detect_outliers
 from sidebar_utils import show_sidebar_info
 from ui_helpers import column_has_scale, create_preview, dataset_context, render_pending_preview
 from visualization_utils import distribution_comparison_figures, outlier_scatter_figure
+from metric_explanations import render_metric_explanation_panel
 
 show_sidebar_info()
 st.title("Poikkeama-analyysi")
 st.caption("Poikkeama on havainto, joka erottuu valitulla menetelmällä — se ei automaattisesti ole virhe.")
+render_metric_explanation_panel(
+    ["outlier_count", "outlier_percent", "iqr_rule", "zscore_threshold", "skewness", "kurtosis", "std"],
+    key_prefix="outliers",
+)
 
 original, working, _ = dataset_context()
 if working is None:

@@ -5,10 +5,16 @@ from app_utils import profiles_for_state
 from comparison_engine import reset_transformations_in_state, undo_transformation_in_state
 from sidebar_utils import show_sidebar_info
 from ui_helpers import create_preview, dataset_context, history_table, render_pending_preview
+from metric_explanations import render_metric_explanation_panel
+from harmonization import FORMAT_MODES
 
 show_sidebar_info()
 st.title("Muunnokset ja puuttuvat arvot")
 st.caption("Esikatsele koko aineistoon kohdistuvat muutokset; vahvistetut operaatiot tallentuvat järjestettyyn historiaan.")
+render_metric_explanation_panel(
+    ["missing_count", "missing_percent", "imputation", "mean", "median", "std", "infinite_count", "standardization", "normalization"],
+    key_prefix="cleaning",
+)
 
 original_df, current_df, history = dataset_context()
 if current_df is None:
@@ -86,31 +92,52 @@ with missing_tab:
     render_pending_preview("preview_missing", missing_spec, "Vahvista ja ota käyttöön")
 
 with text_tab:
-    st.subheader("Tekstien siistiminen ja duplikaatit")
+    st.subheader("Deterministinen tekstimuotoilu ja duplikaatit")
+    st.caption("Nämä ovat eksplisiittisiä merkkijonomuotoiluja, eivät semanttisia kategoriamappingeja. Hyväksy kategoriavastaavuudet erikseen Harmonisaatiostudiossa.")
     text_columns = current_df.select_dtypes(include=["object", "string", "category"]).columns.tolist()
+    formatting_labels = {
+        "Yhdistä toistuvat välilyönnit (muotoilu)": "collapse_whitespace",
+        "Muunna kirjainkoko casefold-muotoon": "casefold",
+        "Unicode NFKC -normalisointi": "unicode_nfkc",
+        "Korvaa välimerkit välilyönneillä": "punctuation_to_space",
+        "Poista välimerkit": "punctuation_remove",
+        "Poista aksenttimerkit": "remove_accents",
+    }
+    text_operation_options = [
+        "Poista reunavälit tekstisarakkeista",
+        *formatting_labels,
+        "Poista duplikaattirivit",
+    ]
     text_operation_label = st.selectbox(
-        "Toiminto", ["Poista reunavälit tekstisarakkeista", "Poista duplikaattirivit"], key="text_operation"
+        "Toiminto", text_operation_options, key="text_operation"
     )
+    text_is_duplicate = text_operation_label == "Poista duplikaattirivit"
     selected_text_columns = st.multiselect(
         "Tekstisarakkeet",
         text_columns,
-        default=text_columns if text_operation_label == "Poista reunavälit tekstisarakkeista" else [],
-        disabled=text_operation_label != "Poista reunavälit tekstisarakkeista",
+        default=text_columns if not text_is_duplicate else [],
+        disabled=text_is_duplicate,
         key="text_target_columns",
     )
-    if text_operation_label == "Poista duplikaattirivit":
+    if text_is_duplicate:
         st.warning("Duplikaattirivien poisto säilyttää ensimmäisen rivin ja poistaa myöhemmät täsmälleen samanlaiset rivit.")
-    text_spec = {
-        "type": "strip_whitespace" if text_operation_label == "Poista reunavälit tekstisarakkeista" else "drop_duplicates",
-        "columns": selected_text_columns if text_operation_label == "Poista reunavälit tekstisarakkeista" else [],
-        "parameters": {},
-    }
+    if text_operation_label == "Poista reunavälit tekstisarakkeista":
+        text_spec = {"type": "strip_whitespace", "columns": selected_text_columns, "parameters": {}}
+    elif text_operation_label in formatting_labels:
+        mode = formatting_labels[text_operation_label]
+        st.caption(f"Muotoilu: {FORMAT_MODES[mode]}. Toiminto vaikuttaa vain tekstiarvoihin.")
+        text_spec = {"type": "text_format", "columns": selected_text_columns, "parameters": {"mode": mode}}
+    else:
+        text_spec = {"type": "drop_duplicates", "columns": [], "parameters": {}}
     if st.button(
         "Laske tekstimuutoksen vaikutus",
-        disabled=text_operation_label == "Poista reunavälit tekstisarakkeista" and not text_columns,
+        disabled=not text_is_duplicate and not text_columns,
         key="preview_text_button",
     ):
-        create_preview("preview_text", text_spec, current_df)
+        if not text_is_duplicate and not selected_text_columns:
+            st.warning("Valitse vähintään yksi tekstisarake.")
+        else:
+            create_preview("preview_text", text_spec, current_df)
     render_pending_preview("preview_text", text_spec, "Vahvista ja ota käyttöön")
 
 with scaling_tab:
@@ -128,27 +155,29 @@ with scaling_tab:
         st.info("Skaalattavia numeerisia sarakkeita ei löytynyt.")
     else:
         scale_labels = {
-            "StandardScaler / z-pisteytys": "standard",
-            "MinMaxScaler": "minmax",
-            "RobustScaler": "robust",
-            "MaxAbsScaler": "maxabs",
+            "StandardScaler / z-pisteytys": ("standardize", "standard"),
+            "MinMaxScaler": ("normalize", "minmax"),
+            "RobustScaler": ("scale", "robust"),
+            "MaxAbsScaler": ("scale", "maxabs"),
         }
         selected_scale_columns = st.multiselect("Skaalattavat sarakkeet", numeric_columns, key="scale_columns")
         scale_label = st.selectbox("Menetelmä", list(scale_labels), key="scale_method")
-        min_value = st.number_input("MinMax-alueen alaraja", value=0.0, disabled=scale_labels[scale_label] != "minmax")
-        max_value = st.number_input("MinMax-alueen yläraja", value=1.0, disabled=scale_labels[scale_label] != "minmax")
+        operation, method = scale_labels[scale_label]
+        is_minmax = method == "minmax"
+        min_value = st.number_input("MinMax-alueen alaraja", value=0.0, disabled=not is_minmax)
+        max_value = st.number_input("MinMax-alueen yläraja", value=1.0, disabled=not is_minmax)
+        st.caption("Standardointi (z-pisteytys) ja MinMax-normalisointi ovat eri numeerisia muunnoksia. Kategorioiden harmonisointi tehdään erillisellä sivulla.")
         st.caption("Puuttuvat ja äärettömät arvot säilytetään; vakiosarakkeen äärelliset arvot muuttuvat nolliksi (MinMax: alarajaksi).")
         st.warning("Skaalaus muuttaa arvojen mittayksikköä. Before/After-jakaumissa käytetään siksi tarvittaessa erillisiä akseleita.")
-        method = scale_labels[scale_label]
         scale_spec = {
-            "type": "scale",
+            "type": operation,
             "columns": selected_scale_columns,
             "parameters": {"method": method, "range": [min_value, max_value]},
         }
         if st.button("Esikatsele skaalaus", key="preview_scale_button"):
             if not selected_scale_columns:
                 st.warning("Valitse vähintään yksi skaalattava sarake.")
-            elif method == "minmax" and min_value >= max_value:
+            elif is_minmax and min_value >= max_value:
                 st.warning("MinMax-alueen ylärajan on oltava alarajaa suurempi.")
             else:
                 create_preview("preview_scale", scale_spec, current_df)

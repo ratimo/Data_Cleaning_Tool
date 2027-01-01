@@ -7,6 +7,7 @@ from app_utils import profiles_for_state
 from comparison_engine import initialize_dataset_state
 from data_utils import load_dataframe
 from profiling import quality_score
+from metric_explanations import render_metric_explanation_panel
 from sidebar_utils import show_sidebar_info
 
 
@@ -111,6 +112,14 @@ else:
     )
     before_score = quality_score(original, score_weight)
     after_score = quality_score(working, score_weight)
+    render_metric_explanation_panel(
+        ["rows", "columns", "missing_count", "missing_percent", "duplicate_rows", "memory_bytes",
+         "numeric_columns", "categorical_columns", "boolean_columns", "datetime_columns", "infinite_count", "quality_score"],
+        key_prefix="overview",
+        values={"missing_count": after["missing_values"], "missing_percent": after["missing_percent"],
+                "duplicate_rows": after["duplicate_rows"], "memory_bytes": after["memory_bytes"],
+                "quality_score": after_score["score"]},
+    )
 
     comparison_rows = [
         ("Rivejä", before["rows"], after["rows"], after["rows"] - before["rows"], None if not before["rows"] else round((after["rows"] - before["rows"]) / before["rows"] * 100, 2)),

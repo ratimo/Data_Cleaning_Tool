@@ -31,6 +31,11 @@ def seed_dataset(app, frame):
 
 
 class StreamlitFlowTests(unittest.TestCase):
+    def test_application_navigation_registers_all_new_pages(self):
+        app = app_test("app.py").run()
+        self.assertEqual(len(app.exception), 0)
+        self.assertIn("Datan laatu ja esikäsittely", [element.value for element in app.title])
+
     @classmethod
     def setUpClass(cls):
         logging.disable(logging.CRITICAL)
@@ -250,6 +255,95 @@ class StreamlitFlowTests(unittest.TestCase):
         self.assertIn("number", encoded.columns)
         self.assertIn("note", encoded.columns)
         self.assertIn("kind_b", encoded.columns)
+        self.assertEqual(len(app.exception), 0)
+
+    def test_ml_readiness_page_renders_contextual_recommendations(self):
+        frame = pd.DataFrame({
+            "target": ["yes", "no", "yes", None],
+            "amount": [1.0, 2.0, 2.0, np.nan],
+            "segment": ["a", "b", "a", "rare"],
+            "constant": [1, 1, 1, 1],
+        })
+        app = app_test("pages/MLValmius.py")
+        seed_dataset(app, frame)
+        app.run()
+
+        widget_by_key(app.selectbox, "ml_target").select("target")
+        widget_by_key(app.selectbox, "ml_task").select("Luokittelu")
+        widget_by_key(app.selectbox, "ml_model_family").select("Lineaarinen")
+        app.run()
+
+        self.assertEqual(len(app.exception), 0)
+        self.assertIn("Koneoppimisvalmius", [element.value for element in app.title])
+
+    def test_harmonization_suggestions_are_pending_until_user_approves_them(self):
+        brands = ["Mercedes-Benz"] * 4 + [" MERCEDES-BENZ "] * 2 + ["Mercedes Benz"] * 2 + ["Mercedez Benz", "Mercedes-AMG", "Unknown", "Other", "Not specified", None]
+        frame = pd.DataFrame({"brand": brands, "kind": ["sedan" if index % 2 else "coupe" for index in range(len(brands))]})
+        app = app_test("pages/Harmonisointi.py")
+        seed_dataset(app, frame)
+        app.run()
+        widget_by_key(app.button, "harmonization_suggest").click()
+        app.run()
+
+        result = app.session_state["harmonization_candidate_result"]
+        self.assertTrue(result["strong_candidates"] or result["needs_review"])
+        self.assertTrue(all(item["review_status"] == "pending" for item in result["strong_candidates"] + result["needs_review"]))
+        pd.testing.assert_frame_equal(app.session_state["original_df"], frame)
+        pd.testing.assert_frame_equal(app.session_state["df"], frame)
+        self.assertEqual(app.session_state["transformation_history"], [])
+
+        widget_by_key(app.button, "harmonization_approve_strong").click()
+        app.run()
+        approved_table = app.data_editor[0].value
+        self.assertIn("approved", approved_table["Arvio"].tolist())
+        self.assertEqual(app.session_state["transformation_history"], [])
+
+        widget_by_key(app.button, "harmonization_preview").click()
+        app.run()
+        self.assertEqual(app.session_state["transformation_history"], [])
+        widget_by_key(app.button, "apply_preview_harmonization").click()
+        app.run()
+
+        self.assertEqual(len(app.session_state["transformation_history"]), 1)
+        self.assertEqual(app.session_state["transformation_history"][0]["type"], "harmonize")
+        self.assertEqual(len(app.session_state["df"]["brand"].unique()), len(frame["brand"].unique()) - 1)
+        pd.testing.assert_frame_equal(app.session_state["original_df"], frame)
+        self.assertEqual(int(app.session_state["df"]["brand"].isna().sum()), 1)
+        app.run()
+        self.assertEqual(len(app.session_state["transformation_history"]), 1)
+        self.assertEqual(len(app.exception), 0)
+
+    def test_pipeline_page_fits_explicit_training_data_then_applies_once_to_history(self):
+        frame = pd.DataFrame({"amount": [1.0, 2.0, 3.0], "kind": ["a", "b", "a"]})
+        app = app_test("pages/Esikasittelyputket.py")
+        seed_dataset(app, frame)
+        app.run()
+
+        widget_by_key(app.selectbox, "pipeline_add_operation").select("Standardointi (Z-pisteytys)")
+        widget_by_key(app.multiselect, "pipeline_target_columns").select("amount")
+        app.run()
+        widget_by_key(app.button, "pipeline_add_step").click()
+        app.run()
+        widget_by_key(app.selectbox, "pipeline_training_source").select("Alkuperäinen aineisto (valitsen sen koulutusdataksi)")
+        app.run()
+        widget_by_key(app.checkbox, "pipeline_fit_ack").set_value(True)
+        app.run()
+        widget_by_key(app.button, "pipeline_fit").click()
+        app.run()
+
+        self.assertEqual(app.session_state["fitted_pipeline"]["fit_state"], "fitted")
+        widget_by_key(app.button, "pipeline_preview_active").click()
+        app.run()
+        self.assertEqual(app.session_state["transformation_history"], [])
+        widget_by_key(app.button, "apply_preview_pipeline_active").click()
+        app.run()
+
+        self.assertEqual(len(app.session_state["transformation_history"]), 1)
+        self.assertEqual(app.session_state["transformation_history"][0]["type"], "pipeline_transform")
+        first_revision = app.session_state["dataset_revision"]
+        app.run()
+        self.assertEqual(len(app.session_state["transformation_history"]), 1)
+        self.assertEqual(app.session_state["dataset_revision"], first_revision)
         self.assertEqual(len(app.exception), 0)
 
 

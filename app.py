@@ -16,6 +16,9 @@ pages = {
         st.Page("pages/Korrelaatiot.py", title="Korrelaatioanalyysi", icon="🔗"),
         st.Page("pages/Poikkeamat.py", title="Poikkeamat", icon="🎯"),
         st.Page("pages/Vienti.py", title="Vienti ja raportit", icon="📤"),
+        st.Page("pages/Harmonisointi.py", title="Kategorioiden harmonisointi", icon="🔤"),
+        st.Page("pages/MLValmius.py", title="ML-valmius", icon="🧭"),
+        st.Page("pages/Esikasittelyputket.py", title="Esikäsittelyputket", icon="🧩"),
         st.Page("pages/ML_esikäsittely.py", title="ML-esikäsittely", icon="🧠"),
     ],
     "Lisätyökalut": [

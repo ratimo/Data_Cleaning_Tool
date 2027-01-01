@@ -5,6 +5,14 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from harmonization import (
+    FORMAT_MODES,
+    apply_approved_mappings,
+    apply_text_formatting,
+    validate_mapping_dictionary,
+)
+from preprocessing_pipelines import transform_pipeline, validate_pipeline_definition
+
 
 SCALE_METHODS = {"standard", "minmax", "robust", "maxabs"}
 OUTLIER_METHODS = {"iqr", "zscore"}
@@ -162,10 +170,43 @@ def _apply_step(
         for column in targets:
             result[column] = result[column].map(lambda value: value.strip() if isinstance(value, str) else value)
         return result
+    if operation == "text_format":
+        if unknown:
+            raise ValueError(f"Unknown target columns: {unknown}")
+        if not columns:
+            raise ValueError("Explicit text formatting requires at least one target column")
+        mode = parameters.get("mode")
+        if mode not in FORMAT_MODES:
+            raise ValueError(f"mode must be one of {sorted(FORMAT_MODES)}")
+        for column in columns:
+            result[column] = apply_text_formatting(result[column], mode)
+        return result
+    if operation == "harmonize":
+        if unknown:
+            raise ValueError(f"Unknown target columns: {unknown}")
+        mappings = parameters.get("mappings")
+        validated = validate_mapping_dictionary({"format_version": 1, "mappings": mappings})
+        if not validated["mappings"] or any(item["approval_status"] != "approved" for item in validated["mappings"]):
+            raise ValueError("Only explicitly approved harmonization mappings can be applied")
+        invalid_targets = sorted({item["column"] for item in validated["mappings"]} - set(columns))
+        if invalid_targets:
+            raise ValueError(f"Harmonization mappings target unselected columns: {invalid_targets}")
+        for column in columns:
+            column_mappings = [item for item in validated["mappings"] if item["column"] == column]
+            if column_mappings:
+                result[column] = apply_approved_mappings(result[column], column_mappings)
+        return result
     if operation == "drop_duplicates":
         return result.drop_duplicates(keep=parameters.get("keep", "first"))
-    if operation == "scale":
+    if operation == "pipeline_transform":
+        transformed, _ = transform_pipeline(parameters.get("pipeline"), result)
+        return transformed
+    if operation in {"scale", "standardize", "normalize"}:
         method = parameters.get("method")
+        if operation == "standardize" and method != "standard":
+            raise ValueError("standardize operations require the standard method")
+        if operation == "normalize" and method != "minmax":
+            raise ValueError("normalize operations require the minmax method")
         if method not in SCALE_METHODS:
             raise ValueError("method must be standard, minmax, robust, or maxabs")
         if unknown:
@@ -229,8 +270,34 @@ def append_transformation(
     targets = list(columns or [])
     params = dict(parameters or {})
 
-    if operation == "scale":
-        method = params.get("method", "standard")
+    if operation == "pipeline_transform":
+        pipeline = validate_pipeline_definition(params.get("pipeline"))
+        if pipeline["fit_state"] != "fitted":
+            raise ValueError("pipeline_transform requires a fitted pipeline; fit it on training data first")
+        params["pipeline"] = pipeline
+        pipeline_targets = list(dict.fromkeys(
+            column for step in pipeline["operations"] for column in step["target_columns"]
+        ))
+        targets = pipeline_targets or current.columns.tolist()
+    elif operation == "harmonize":
+        mappings = validate_mapping_dictionary({"format_version": 1, "mappings": params.get("mappings")})
+        if not mappings["mappings"] or any(item["approval_status"] != "approved" for item in mappings["mappings"]):
+            raise ValueError("Only explicitly approved harmonization mappings can be applied")
+        invalid_targets = sorted({item["column"] for item in mappings["mappings"]} - set(targets))
+        if invalid_targets:
+            raise ValueError(f"Harmonization mappings target unselected columns: {invalid_targets}")
+        params["mappings"] = mappings["mappings"]
+    elif operation == "text_format":
+        mode = params.get("mode")
+        if mode not in FORMAT_MODES:
+            raise ValueError(f"mode must be one of {sorted(FORMAT_MODES)}")
+        if not targets:
+            raise ValueError("Explicit text formatting requires at least one target column")
+    elif operation in {"scale", "standardize", "normalize"}:
+        expected_method = {"standardize": "standard", "normalize": "minmax"}.get(operation)
+        if expected_method and params.get("method", expected_method) != expected_method:
+            raise ValueError(f"{operation} operation cannot use method {params.get('method')!r}")
+        method = expected_method or params.get("method", "standard")
         if method not in SCALE_METHODS:
             raise ValueError("method must be standard, minmax, robust, or maxabs")
         value_range = params.get("range", [0.0, 1.0])
@@ -260,7 +327,11 @@ def append_transformation(
         "order": len(history) + 1,
     }
     before = current
-    after = _apply_step(before, step, original=original)
+    if operation == "pipeline_transform":
+        after, execution_report = transform_pipeline(params["pipeline"], before)
+        step["execution_report"] = execution_report
+    else:
+        after = _apply_step(before, step, original=original)
     step["affected_rows"] = abs(len(after) - len(before))
     step["affected_columns"] = abs(len(after.columns) - len(before.columns))
     step["affected_values"] = _changed_values(before, after, targets)

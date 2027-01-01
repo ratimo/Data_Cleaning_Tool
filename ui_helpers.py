@@ -105,7 +105,7 @@ def column_has_scale(history: list[dict[str, Any]], column: str) -> bool:
     for step in history:
         if column not in step.get("target_columns", []):
             continue
-        if step.get("type") == "scale":
+        if step.get("type") in {"scale", "standardize", "normalize"}:
             scaled = True
         elif step.get("type") == "reset_columns":
             scaled = False

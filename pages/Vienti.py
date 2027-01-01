@@ -7,6 +7,7 @@ from app_utils import export_json, profiles_for_state
 from profiling import quality_score
 from sidebar_utils import show_sidebar_info
 from ui_helpers import dataset_context
+from metric_explanations import render_metric_explanation_panel
 
 show_sidebar_info()
 st.title("Vienti ja raportit")
@@ -27,6 +28,13 @@ weight = st.slider("Laatupisteytyksen täydellisyyden paino", 0.0, 1.0, 0.7, 0.0
 original_score = quality_score(original, weight)
 working_score = quality_score(working, weight)
 original_profile, working_profile = profiles_for_state(st.session_state)
+render_metric_explanation_panel(
+    ["rows", "columns", "missing_count", "missing_percent", "duplicate_rows", "memory_bytes", "quality_score"],
+    key_prefix="export",
+    values={"quality_score": working_score["score"], "duplicate_rows": working_profile["overview"]["duplicate_rows"],
+            "missing_count": working_profile["overview"]["missing_values"],
+            "missing_percent": working_profile["overview"]["missing_percent"]},
+)
 
 before, after = st.columns(2)
 with before:

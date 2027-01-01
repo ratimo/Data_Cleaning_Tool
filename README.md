@@ -20,13 +20,12 @@ Open <http://localhost:8501> if Streamlit does not open a browser. The compatibi
 ## Workflow
 
 1. Upload a `.csv` or `.xlsx` file (maximum 100 MB). CSV delimiter detection supports comma, semicolon, tab, and pipe; common Windows CSV encodings are handled. Excel import reads the first worksheet.
-2. **Etusivu** profiles the dataset and compares rows, columns, missingness, duplicates, memory, detected types, and the application-specific Data Quality Score.
-3. **Puhdistus** previews and confirms missing-value handling, whitespace trimming, duplicate removal, numeric scaling, and selected-column reset. **Poikkeamat** supports IQR/Z-score inspection, explicit row removal, and value capping. No rows are removed automatically.
-4. **Sarakeprofiili** shows Before/After column-level type, cardinality, missingness, numeric descriptive statistics, identifier candidates, suspicious types, constants, and SQL suggestions.
-5. **Profiilikaaviot** renders one selected column at a time: comparable histograms, density/box/violin plots, category/boolean frequencies, datetime counts, missingness summaries and matrices, plus scatter, grouped-box, and line comparisons. Large chart inputs are sampled deterministically and labeled; descriptive statistics use all records.
-6. **Korrelaatioanalyysi** compares original, working, and difference matrices with Pearson, Spearman, or Kendall methods. Pearson normally remains unchanged by standardization or positive linear scaling.
-7. **Vienti ja raportit** exports the active working dataset as CSV or Excel (Excel is enabled only within spreadsheet limits), along with a JSON profile report and replayable transformation configuration. CSV/Excel generation is explicit to avoid doing heavy work on every rerun.
-8. **ML-esikäsittely** retains the existing one-hot encoding workspace and its CSV/Excel downloads; this output is separate from the main working dataset. **AI-laatuanalyysi** is optional and requires consent.
+2. **Etusivu**, **Sarakeprofiili**, **Profiilikaaviot**, **Korrelaatioanalyysi**, and **Poikkeamat** provide data-backed profiling and Before/After analysis. Metric explanations are available on demand; chart sampling is labeled and never used for cleaning calculations.
+3. **Puhdistus** previews and confirms missing-value handling, deterministic text formatting, duplicate removal, and numeric transformations. Standardization (Z-score), MinMax normalization, and categorical harmonization are separate operations/history types. No rows are removed automatically.
+4. **Kategorioiden harmonisointi** groups deterministic formatting variants and bounded fuzzy candidates. Every mapping starts pending; users can edit, accept, reject, merge, split, or add manual rules, then preview and explicitly apply them. JSON/CSV dictionaries preserve mapping provenance; imported approvals are returned to pending review.
+5. **ML-valmius** checks actual missingness, feature types, constants, configurable cardinality/correlation/class-imbalance thresholds, identifier clues, leakage-name clues, model-family scaling needs, and optional holdout schema compatibility. It is a recommendation dashboard, not a model-performance guarantee.
+6. **Esikäsittelyputket** saves/imports versioned JSON recipes, fits parameters on an explicitly designated training dataset, and transforms validation/test/new data with those stored parameters. It reports schema differences and unknown categories and can preview/apply a fitted pipeline to the working dataset as one history step.
+7. **Vienti ja raportit** exports the active working dataset as CSV or Excel (Excel is enabled only within spreadsheet limits), along with a JSON profile report and transformation configuration. **ML-esikäsittely** retains the older separate one-hot workspace. **AI-laatuanalyysi** remains optional and requires consent.
 
 ## Comparison and history model
 
@@ -34,6 +33,8 @@ Open <http://localhost:8501> if Streamlit does not open a browser. The compatibi
 - `df`: the working DataFrame. It is a separate copy at upload; transformation functions create new results rather than mutating the original.
 - `transformation_history`: ordered operation records with target columns, parameters (including fitted scaling/outlier parameters), order, and affected row/column/cell counts.
 - `comparison_engine.py` applies operations only from explicit user actions. It replays the sequence from the original for undo, selected-history reset, deterministic reapplication, and whole-dataset reset. Reset-selected-columns is itself a history step and restores original values for rows still present.
+- Harmonization mappings enter history only with `approval_status="approved"`; the similarity score is a string-comparison score, not a calibrated probability. Unknown categories remain unchanged unless the user explicitly chooses an error policy in a reusable pipeline.
+- A fitted `pipeline_transform` history step embeds its versioned, JSON-safe fitted definition. Undo/reset replays it without refitting. Pipeline imports use an allowlist of operations and validated parameters; Python code and pickle are never executed or loaded.
 - Preview calculations do not change the working dataset or history. Applying a preview recomputes and commits the recorded operation once; ordinary Streamlit reruns do not replay or append operations.
 
 The original upload is never sent to an external service. Optional AI analysis sends a metadata-only summary (schema and quality counts), not rows or cell values; column names may still be sensitive, so inspect and consent before use.
@@ -58,6 +59,24 @@ Numeric scaling is implemented with explicit, tested pandas/numpy formulas so fi
 
 Missing and infinite values are retained by scaling; constant finite columns become zero (MinMax uses the selected lower bound). Potential identifier columns are not preselected for scaling. Outlier thresholds use finite numeric values; detected outliers are candidates for review, not presumed data defects.
 
+## Explainable profiling and ML readiness
+
+`metric_explanations.py` stores structured definitions (definition, calculation, interpretation, concerns, ML relevance, and suggested actions) and renders them in a compact popover. Contextual status labels avoid treating skewness, outliers, correlations, or the Data Quality Score as universally good/bad. Threshold-based checks are shown with their configurable review value and are not statistical significance tests.
+
+The readiness dashboard does not train a model. It separates measured evidence from name-based identifier/leakage clues, exposes a user-selected target/task/model family, and explicitly says that temporal or business-process leakage cannot be inferred from schema alone. Numeric correlation checks examine at most 50 selected numeric features per run; the chosen scope is reported. Identifier-like-name clues are separate from the configurable uniqueness heuristic (default 98% distinct with at least 10 rows).
+
+## Harmonization and mapping dictionaries
+
+The matching engine uses Unicode/whitespace/case normalization plus punctuation/accent review and bounded `difflib` fuzzy candidate generation (no RapidFuzz or heavyweight model dependency). It considers up to 300 frequent unique strings by default (user-configurable), and a fixed 20,000-pair generation cap is shown in the UI. Similarity thresholds are configurable; counts still use the complete column. Similarity is not probability, no fuzzy or semantic suggestion is auto-approved, and synonyms/abbreviations that are not string-similar require a manual mapping. Ambiguous labels such as `Unknown`, `Other`, `Missing`, `Mercedes`, and `Mercedes-AMG` are not assumed equivalent.
+
+Mapping dictionaries use a versioned JSON container or CSV rows (CSV schema version 1 is implicit) with column, original value, canonical value, method, and approval state. An optional domain tag is metadata only; no vehicle/country/municipality synonym dictionaries are bundled. Imported mappings are parsed and validated, displayed for review, and never applied merely by upload.
+
+## Reusable pipelines and leakage controls
+
+The portable executor in `preprocessing_pipelines.py` supports fitted imputation, z-score/MinMax/robust/MaxAbs scaling, IQR/Z-score capping, approved harmonization, text formatting, dtype conversion, one-hot encoding, row/column missing handling, and duplicate removal. `fit_pipeline` learns only from the explicitly supplied training frame; `transform_pipeline` reuses those exact values and does not refit. Fitted values, schema, operation order, and unknown-category policy are exported as validated JSON. Extra columns are either preserved with a warning or rejected according to the saved schema policy; missing columns and incompatible dtype families fail loudly.
+
+The app does not split data automatically. The user must designate a training partition before fitting and keep validation/test data separate. Fitting on the full dataset before a later split can leak information. One-hot encoding defaults to a configurable per-column category cap of 200 (UI range 1–5,000) and a 10,000-output-column safety cap. The executor intentionally uses tested pandas/numpy formulas rather than scikit-learn serialization so fitted pipelines remain portable JSON without pickle; it does not guarantee model compatibility or performance. Position-based outlier removal and selected-column resets cannot be converted to portable pipelines because they depend on row identity/history context.
+
 ## Tests
 
 Run with the project environment:
@@ -67,15 +86,16 @@ source .venv/bin/activate
 python -m unittest discover -s tests -v
 ```
 
-Tests cover CSV/XLSX loading, duplicate headers, type profiling, missing-value operations, all scaling methods, outlier detection/removal/capping, correlation matrices and differences, score methodology, deterministic replay/undo/reset, visualization data and sampling, page interactions, and export contents.
+Tests cover upload/profile/cleaning flows; metric explanations and statuses; ML readiness recommendations; bounded harmonization suggestions, approval/rejection and dictionary round trips; pipeline JSON validation, fit/transform separation, reproducibility, unknown categories, schema validation, leakage protections, and history undo/reset; plus existing visualization and export behavior.
 
 ## Operational notes and current limits
 
 - Uploaded and prepared data stays in Streamlit session memory and is not saved to disk or shared with another session. The app keeps both original and working DataFrames, so memory use is roughly at least two in-memory copies plus temporary calculation space.
 - CSV/XLSX exports are generated only when requested. Excel export follows Excel's row/column limits; CSV is the option for larger outputs.
 - Detailed profile tables show all columns, but rich per-column charts are on demand; multi-variable and distribution charts use deterministic sampling at configured limits.
-- Correlation selection is capped at 25 columns for readability. Histograms and distribution plots use full-data descriptive metrics and sampled chart data when large.
+- The correlation page caps selection at 25 columns for readability. ML readiness allows up to 50 selected numeric features per run. Histograms and distribution plots use full-data descriptive metrics and sampled chart data when large.
 - Selected-column reset relies on unique source row indexes (the CSV/XLSX loader provides them) so it can map current rows back to the original; manually constructed frames with duplicate indexes are rejected for that operation. Removing an earlier row-filter step is blocked when a later outlier-removal step stores positions that would shift; remove the dependent outlier step too.
-- The existing one-hot workspace produces a separate encoded result rather than appending it to the main transformation history; numeric scaling and cleaning operations are fully replayable in the main comparison engine.
+- The legacy one-hot workspace still produces a separate encoded result; reusable preprocessing pipelines are the leakage-aware fit/transform path and can be applied to the main history explicitly.
 - The SQL tab generates a MySQL-oriented suggestion, not a migration. Review schema and constraints before using it.
+- The fuzzy engine deliberately does not infer domain synonyms; domain dictionaries are generic imported mappings with optional metadata, not bundled knowledge bases. Data remains in local Streamlit session memory; no dataset rows are sent externally by profiling, harmonization, or pipelines.
 - No live AI request, external service call, database execution, or deployment was performed during this enhancement. The optional AI page remains user-enabled and, after consent, sends only the metadata described above.

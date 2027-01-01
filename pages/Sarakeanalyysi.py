@@ -5,6 +5,7 @@ from app_utils import profiles_for_state
 from data_utils import build_mysql_create_table_sql
 from sidebar_utils import show_sidebar_info
 from ui_helpers import dataset_context
+from metric_explanations import render_metric_explanation_panel
 
 show_sidebar_info()
 st.title("Sarakeprofiilit")
@@ -51,6 +52,12 @@ with profile_tab:
     if selected_columns:
         selected_column = st.selectbox("Yksityiskohtainen sarakeprofiili", selected_columns)
         before_item, after_item = before_by_name.get(selected_column), after_by_name.get(selected_column)
+        render_metric_explanation_panel(
+            ["type_inference", "missing_count", "missing_percent", "unique_count", "unique_percent", "cardinality", "potential_identifier",
+             "constant_feature", "mean", "median", "std", "minimum", "q1", "q3", "maximum",
+             "skewness", "kurtosis", "outlier_count", "outlier_percent", "infinite_count", "memory_bytes", "frequency"],
+            key_prefix="column_profile",
+        )
         st.subheader(f"{selected_column} · yhteenveto")
         if before_item and before_item.get("potential_identifier"):
             st.warning("Mahdollinen tunnistesarake. Tämä on heuristinen ehdotus — varmista merkitys ennen skaalausta tai poistamista.")

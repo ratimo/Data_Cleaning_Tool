@@ -18,6 +18,7 @@ from visualization_utils import (
     paired_line_figures,
     paired_scatter_figures,
 )
+from metric_explanations import render_metric_explanation_panel
 
 show_sidebar_info()
 st.title("Vertailtavat profiilikaaviot")
@@ -88,6 +89,11 @@ if not column_names:
 selected = st.selectbox("Valitse sarake", column_names)
 before_item, after_item = profiles_by_name_before.get(selected), profiles_by_name_after.get(selected)
 kind = (before_item or after_item or {}).get("inferred_type")
+render_metric_explanation_panel(
+    ["type_inference", "missing_count", "missing_percent", "unique_count", "unique_percent", "cardinality", "frequency", "mean", "median", "std",
+     "minimum", "q1", "q3", "maximum", "skewness", "kurtosis", "outlier_count", "outlier_percent", "infinite_count"],
+    key_prefix="visual_profile",
+)
 if before_item and before_item.get("suspicious_type"):
     st.warning("Sarakkeen arvot voivat olla sekoittunutta tyyppiä tai tallennettu epäilyttävässä muodossa. Tarkista sarakeprofiili.")
 
